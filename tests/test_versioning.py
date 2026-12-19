@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import sys
 import tomllib
 import urllib.error
@@ -572,3 +573,42 @@ def test_lock_failure_does_not_export_release_version(
     with pytest.raises(RuntimeError, match="lock failed"):
         versioning.main()
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "lock_error",
+    [
+        RuntimeError("lock failed"),
+        subprocess.CalledProcessError(1, ["poetry", "lock"]),
+    ],
+)
+def test_lock_failure_restores_version_files(
+    project: Path,
+    upstream: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_error: Exception,
+) -> None:
+    """
+    title: Roll back version pins when the lock refresh fails.
+    parameters:
+      project:
+        type: Path
+      upstream:
+        type: Mock
+      monkeypatch:
+        type: pytest.MonkeyPatch
+      lock_error:
+        type: Exception
+    """
+    lock_path = project / "poetry.lock"
+
+    def failing_lock(*args: Any, **kwargs: Any) -> None:
+        lock_path.write_text("partially written lock", encoding="utf8")
+        raise lock_error
+
+    monkeypatch.setattr(sys, "argv", ["versioning.py", NEXT_VERSION])
+    monkeypatch.setattr("scripts.versioning.subprocess.run", failing_lock)
+    before = snapshot(project)
+    with pytest.raises(type(lock_error)):
+        versioning.main()
+    assert snapshot(project) == before
