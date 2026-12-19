@@ -24,6 +24,7 @@ APACHE_ARCHIVE = "https://archive.apache.org/dist/arrow/"
 PYPI = "https://pypi.org/pypi/"
 STABLE_VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 VERSION_MODULE = "src/arx_arrowcpp_sources/_version.py"
+RELEASE_FILES = ("pyproject.toml", "poetry.lock", "README.md", VERSION_MODULE)
 
 
 def read_url(url: str) -> str:
@@ -320,9 +321,21 @@ def main() -> None:
     version = (
         latest_arrow_version() if args.version == "latest" else args.version
     )
-    package = sync_version(version, args.build)
-    subprocess.run(["poetry", "lock"], cwd=PROJECT_DIR, check=True)
-    check_versions()
+    # Keep the original files so a failed lock refresh cannot leave the
+    # version pins updated while poetry.lock still points at the old release.
+    originals = {
+        path: path.read_bytes()
+        for path in (PROJECT_DIR / name for name in RELEASE_FILES)
+    }
+    try:
+        package = sync_version(version, args.build)
+        subprocess.run(["poetry", "lock"], cwd=PROJECT_DIR, check=True)
+        check_versions()
+    except BaseException:
+        for path, content in originals.items():
+            if path.read_bytes() != content:
+                path.write_bytes(content)
+        raise
     github_output({"version": package, "bundled_version": version})
     print(f"Release version: {package} (Apache Arrow {version})")
 
